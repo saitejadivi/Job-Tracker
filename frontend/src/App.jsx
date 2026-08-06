@@ -4,6 +4,7 @@ import StatCards from './components/StatCards'
 import PipelineScope from './components/PipelineScope'
 import ApplicationTable from './components/ApplicationTable'
 import ApplicationForm from './components/ApplicationForm'
+import GmailPanel from './components/GmailPanel'
 
 export default function App() {
   const [applications, setApplications] = useState([])
@@ -78,6 +79,7 @@ export default function App() {
           <div style={{ display: 'grid', gap: 16, marginBottom: 20 }}>
             <StatCards stats={stats} />
             <PipelineScope stats={stats} />
+            <GmailPanel onImported={refresh} />
           </div>
 
           <ApplicationTable

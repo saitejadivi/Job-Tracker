@@ -87,6 +87,50 @@ The app opens at `http://localhost:5173` and talks to the API at `localhost:8080
 | DELETE | `/api/applications/{id}`   | Delete an application        |
 | GET    | `/api/applications/stats`  | Aggregate dashboard stats     |
 
+## Gmail Auto-Detection
+
+The tracker can scan your Gmail inbox for job application confirmation emails (ATS platforms like Greenhouse, Lever, Workday, iCIMS, etc., plus generic "thank you for applying" emails) and let you review and import them — nothing is added without your approval.
+
+### 1. Create a Google Cloud project and OAuth credentials
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a new project (or use an existing one).
+2. Go to **APIs & Services → Library**, search for "Gmail API", and enable it.
+3. Go to **APIs & Services → OAuth consent screen**. Choose "External" (unless you have Workspace), fill in the required fields (app name, your email). Under Scopes, add `.../auth/gmail.readonly`. Under Test users, add your own Gmail address — while the app is unpublished, only test users can authorize it.
+4. Go to **APIs & Services → Credentials → Create Credentials → OAuth client ID**. Application type: "Web application". Under Authorized redirect URIs, add:
+   ```
+   http://localhost:8080/api/gmail/callback
+   ```
+5. Copy the generated **Client ID** and **Client Secret**.
+
+### 2. Set environment variables
+
+Before starting the backend, set:
+
+```bash
+# macOS/Linux
+export GOOGLE_CLIENT_ID=your-client-id
+export GOOGLE_CLIENT_SECRET=your-client-secret
+
+# Windows PowerShell
+$env:GOOGLE_CLIENT_ID="your-client-id"
+$env:GOOGLE_CLIENT_SECRET="your-client-secret"
+```
+
+Then run the backend as usual (`mvn spring-boot:run`) in the *same terminal session* where you set these.
+
+### 3. Connect and scan
+
+1. Open the tracker frontend. You'll see a "Connect Gmail" panel.
+2. Click it — you'll go through Google's consent screen (since the app is unpublished, you'll see an "unverified app" warning; click "Advanced → Go to [app name] (unsafe)" — this is expected for a personal project only you use).
+3. Once connected, click "Scan inbox". It searches the last 180 days for likely application emails.
+4. Review the detected list — edit company/role fields as needed, uncheck anything wrong, then "Import selected".
+
+### Notes
+
+- Access is **read-only** (`gmail.readonly` scope) — the app can never send, delete, or modify your email.
+- Tokens are stored in your local database only (H2 or your Postgres instance) — never sent anywhere else.
+- Company/role extraction is heuristic (regex + sender domain parsing), not perfect — that's why the review step exists before anything is imported.
+
 ## Roadmap Ideas
 
 - [ ] Auth (single-user login) if deploying somewhere public

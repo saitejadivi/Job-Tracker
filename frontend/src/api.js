@@ -11,4 +11,11 @@ export const api = {
   update: (id, payload) => client.put(`/applications/${id}`, payload).then(r => r.data),
   remove: (id) => client.delete(`/applications/${id}`),
   stats: () => client.get('/applications/stats').then(r => r.data),
+
+  gmail: {
+    authUrl: () => client.get('/gmail/auth-url').then(r => r.data),
+    status: () => client.get('/gmail/status').then(r => r.data),
+    scan: () => client.post('/gmail/scan').then(r => r.data),
+    import: (approved) => client.post('/gmail/import', approved).then(r => r.data),
+  },
 }
