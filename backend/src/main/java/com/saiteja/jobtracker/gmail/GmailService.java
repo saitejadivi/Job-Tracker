@@ -39,6 +39,17 @@ public class GmailService {
             Pattern.compile("interest in the (.+?) (?:position|role)\\b", Pattern.CASE_INSENSITIVE)
     );
 
+    // Broader patterns tried against the email body when the subject line doesn't give us a role.
+    private static final List<Pattern> BODY_ROLE_PATTERNS = List.of(
+            Pattern.compile("position of ([\\w][\\w\\s/&(),.-]{1,70}?)(?:[.,;\\n]|\\s+at\\b|\\s+with\\b)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("role of ([\\w][\\w\\s/&(),.-]{1,70}?)(?:[.,;\\n]|\\s+at\\b|\\s+with\\b)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("for the ([\\w][\\w\\s/&(),.-]{1,70}?)\\s+(?:position|role)\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("job title:?\\s*([\\w][\\w\\s/&(),.-]{1,70}?)(?:[.,;\\n])", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(?:^|\\n)\\s*role:?\\s*([\\w][\\w\\s/&(),.-]{1,70}?)(?:[.,;\\n])", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("applying for (?:the )?([\\w][\\w\\s/&(),.-]{1,70}?)(?:[.,;\\n]|\\s+at\\b|\\s+with\\b)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("application for (?:the )?([\\w][\\w\\s/&(),.-]{1,70}?)\\s+(?:position|role)\\b", Pattern.CASE_INSENSITIVE)
+    );
+
     private final GoogleOAuthProperties props;
     private final GoogleAccountRepository accountRepository;
     private final com.saiteja.jobtracker.repository.JobApplicationRepository applicationRepository;
@@ -176,6 +187,17 @@ public class GmailService {
             String company = guessCompany(from, subject);
             String role = guessRole(subject);
 
+            if (role.isBlank() || looksLikeAddress(company)) {
+                String body = fetchBodyText(gmail, ref.getId());
+                if (role.isBlank()) {
+                    role = guessRoleFromBody(body);
+                }
+                if (looksLikeAddress(company)) {
+                    String bodyCompany = guessCompanyFromBody(body);
+                    if (!bodyCompany.isBlank()) company = bodyCompany;
+                }
+            }
+
             results.add(new DetectedApplication(ref.getId(), company, role, subject, from, dateApplied, snippet));
         }
 
@@ -247,6 +269,87 @@ public class GmailService {
                 return m.group(1).trim();
             }
         }
+        return "";
+    }
+
+    private boolean looksLikeAddress(String company) {
+        if (company == null) return false;
+        return company.matches(".*\\d.*")
+                || Pattern.compile("\\b(drive|street|st\\.|road|rd\\.|avenue|ave\\.|suite|floor|headquarters|hq|blvd|way|lane)\\b", Pattern.CASE_INSENSITIVE)
+                        .matcher(company).find();
+    }
+
+    /** Fetches the message body (preferring plain text, falling back to stripped HTML), capped to keep parsing fast. */
+    private String fetchBodyText(Gmail gmail, String messageId) {
+        try {
+            Message full = gmail.users().messages().get("me", messageId).setFormat("full").execute();
+            if (full.getPayload() == null) return "";
+            String text = extractPlainText(full.getPayload());
+            if (text == null) text = "";
+            if (text.length() > 4000) text = text.substring(0, 4000);
+            return text;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String extractPlainText(com.google.api.services.gmail.model.MessagePart part) {
+        if (part == null) return null;
+
+        if (part.getParts() != null && !part.getParts().isEmpty()) {
+            String plain = null;
+            String html = null;
+            for (com.google.api.services.gmail.model.MessagePart sub : part.getParts()) {
+                String found = extractPlainText(sub);
+                if (found == null) continue;
+                if ("text/plain".equalsIgnoreCase(sub.getMimeType())) plain = found;
+                else if ("text/html".equalsIgnoreCase(sub.getMimeType())) html = found;
+                else if (plain == null) plain = found;
+            }
+            if (plain != null) return plain;
+            if (html != null) return stripHtml(html);
+            return null;
+        }
+
+        if (part.getBody() != null && part.getBody().getData() != null) {
+            byte[] decoded = Base64.getUrlDecoder().decode(part.getBody().getData());
+            String text = new String(decoded, java.nio.charset.StandardCharsets.UTF_8);
+            return "text/html".equalsIgnoreCase(part.getMimeType()) ? stripHtml(text) : text;
+        }
+
+        return null;
+    }
+
+    private String stripHtml(String html) {
+        return html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ")
+                .replaceAll("(?s)<[^>]+>", " ")
+                .replaceAll("&nbsp;", " ")
+                .replaceAll("\\s{2,}", " ")
+                .trim();
+    }
+
+    private String guessRoleFromBody(String body) {
+        if (body == null || body.isBlank()) return "";
+        for (Pattern p : BODY_ROLE_PATTERNS) {
+            Matcher m = p.matcher(body);
+            if (m.find()) {
+                String candidate = m.group(1).trim();
+                if (candidate.length() >= 3 && candidate.length() <= 80) {
+                    return candidate;
+                }
+            }
+        }
+        return "";
+    }
+
+    private String guessCompanyFromBody(String body) {
+        if (body == null || body.isBlank()) return "";
+        Matcher withMatch = Pattern.compile("with ([A-Z][\\w&.,' -]{1,40}?)(?:[.,;\\n]|\\s+(?:for|regarding|team))", Pattern.CASE_INSENSITIVE).matcher(body);
+        if (withMatch.find()) return withMatch.group(1).trim();
+
+        Matcher atMatch = Pattern.compile("(?:joining|at|@) ([A-Z][\\w&.,' -]{1,40}?)(?:[.,;\\n]|\\s+(?:for|regarding|team))", Pattern.CASE_INSENSITIVE).matcher(body);
+        if (atMatch.find()) return atMatch.group(1).trim();
+
         return "";
     }
 
