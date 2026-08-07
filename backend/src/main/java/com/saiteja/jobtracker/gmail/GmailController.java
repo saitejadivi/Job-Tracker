@@ -64,6 +64,7 @@ public class GmailController {
             app.setStatus(ApplicationStatus.APPLIED);
             app.setDateApplied(d.getDateApplied() != null ? LocalDate.parse(d.getDateApplied()) : LocalDate.now());
             app.setNotes("Auto-detected from Gmail: \"" + d.getSubject() + "\"");
+            app.setImportedGmailMessageId(d.getGmailMessageId());
             applicationService.create(app);
             count++;
         }

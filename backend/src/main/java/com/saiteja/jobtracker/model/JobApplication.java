@@ -37,6 +37,8 @@ public class JobApplication {
     @Column(length = 2000)
     private String notes;
 
+    private String importedGmailMessageId;
+
     private LocalDateTime createdAt = LocalDateTime.now();
 
     private LocalDateTime updatedAt = LocalDateTime.now();
@@ -137,6 +139,14 @@ public class JobApplication {
 
     public void setNotes(String notes) {
         this.notes = notes;
+    }
+
+    public String getImportedGmailMessageId() {
+        return importedGmailMessageId;
+    }
+
+    public void setImportedGmailMessageId(String importedGmailMessageId) {
+        this.importedGmailMessageId = importedGmailMessageId;
     }
 
     public LocalDateTime getCreatedAt() {

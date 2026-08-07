@@ -33,17 +33,21 @@ public class GmailService {
 
     private static final List<Pattern> ROLE_PATTERNS = List.of(
             Pattern.compile("for the (.+?) (?:position|role)\\b", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("application for (.+?)(?: at | with |$)", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("applying to (.+?)(?: at | with |$)", Pattern.CASE_INSENSITIVE),
-            Pattern.compile("your application to (.+?)(?: at | with |$)", Pattern.CASE_INSENSITIVE)
+            Pattern.compile("application for (?:the )?(.+?)(?: at | with |$)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("applying to (?:the )?(.+?)(?: at | with |$)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("your application to (?:the )?(.+?)(?: at | with |$)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("interest in the (.+?) (?:position|role)\\b", Pattern.CASE_INSENSITIVE)
     );
 
     private final GoogleOAuthProperties props;
     private final GoogleAccountRepository accountRepository;
+    private final com.saiteja.jobtracker.repository.JobApplicationRepository applicationRepository;
 
-    public GmailService(GoogleOAuthProperties props, GoogleAccountRepository accountRepository) {
+    public GmailService(GoogleOAuthProperties props, GoogleAccountRepository accountRepository,
+                         com.saiteja.jobtracker.repository.JobApplicationRepository applicationRepository) {
         this.props = props;
         this.accountRepository = accountRepository;
+        this.applicationRepository = applicationRepository;
     }
 
     private HttpTransport transport() throws GeneralSecurityException, IOException {
@@ -125,15 +129,36 @@ public class GmailService {
         String query = "newer_than:180d (subject:(application OR applying OR \"thank you for applying\" OR "
                 + "\"received your application\" OR \"application received\") OR from:(" + String.join(" OR ", ATS_DOMAINS) + "))";
 
-        ListMessagesResponse listResponse = gmail.users().messages().list("me")
-                .setQ(query)
-                .setMaxResults(30L)
-                .execute();
+        List<Message> refs = new ArrayList<>();
+        String pageToken = null;
+        int pagesFetched = 0;
+
+        do {
+            ListMessagesResponse listResponse = gmail.users().messages().list("me")
+                    .setQ(query)
+                    .setMaxResults(100L)
+                    .setPageToken(pageToken)
+                    .execute();
+
+            if (listResponse.getMessages() != null) {
+                refs.addAll(listResponse.getMessages());
+            }
+            pageToken = listResponse.getNextPageToken();
+            pagesFetched++;
+        } while (pageToken != null && pagesFetched < 3); // cap at ~300 messages
+
+        if (refs.isEmpty()) return new ArrayList<>();
+
+        List<String> allIds = refs.stream().map(Message::getId).toList();
+        Set<String> alreadyImported = applicationRepository.findByImportedGmailMessageIdIn(allIds).stream()
+                .map(com.saiteja.jobtracker.model.JobApplication::getImportedGmailMessageId)
+                .collect(java.util.stream.Collectors.toSet());
 
         List<DetectedApplication> results = new ArrayList<>();
-        if (listResponse.getMessages() == null) return results;
 
-        for (Message ref : listResponse.getMessages()) {
+        for (Message ref : refs) {
+            if (alreadyImported.contains(ref.getId())) continue;
+
             Message full = gmail.users().messages().get("me", ref.getId())
                     .setFormat("metadata")
                     .setMetadataHeaders(List.of("Subject", "From"))
@@ -188,6 +213,20 @@ public class GmailService {
                 .replaceAll("\\s{2,}", " ")
                 .trim();
 
+        // When the sending domain is a generic ATS platform, the display name and domain
+        // don't tell us the actual company - the subject line is more reliable here.
+        if (isAtsDomain || cleanedName.isBlank()) {
+            String s = subject == null ? "" : subject;
+            Matcher withMatch = Pattern.compile("(?:application )?with ([A-Z][\\w&.,' -]{1,40}?)(?:[.!]|\\s*$)").matcher(s);
+            if (withMatch.find()) {
+                return withMatch.group(1).trim();
+            }
+            Matcher atMatch = Pattern.compile("\\bat ([A-Z][\\w&.,' -]{1,40}?)(?:[.!]|\\s*$)").matcher(s);
+            if (atMatch.find()) {
+                return atMatch.group(1).trim();
+            }
+        }
+
         if (!isAtsDomain && !cleanedName.isBlank()) {
             return cleanedName;
         }
@@ -195,12 +234,6 @@ public class GmailService {
         if (!isAtsDomain && !domain.isBlank()) {
             String label = domain.split("\\.")[0];
             return capitalize(label);
-        }
-
-        // ATS domain and no usable display name - try to pull company from the subject line
-        Matcher subj = Pattern.compile("at ([A-Z][\\w&.,' -]{1,40})(?:[.!]|$)").matcher(subject == null ? "" : subject);
-        if (subj.find()) {
-            return subj.group(1).trim();
         }
 
         return !cleanedName.isBlank() ? cleanedName : capitalize(domain.split("\\.")[0]);
