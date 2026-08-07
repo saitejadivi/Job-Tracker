@@ -51,6 +51,8 @@ job-tracker/
 
 ### 1. Run the backend
 
+The app now requires a login (username `admin`, password `changeme` by default for local dev — override with `APP_USERNAME`/`APP_PASSWORD` env vars if you want, but it's not necessary just to run locally).
+
 ```bash
 cd backend
 mvn spring-boot:run
@@ -130,6 +132,50 @@ Then run the backend as usual (`mvn spring-boot:run`) in the *same terminal sess
 - Access is **read-only** (`gmail.readonly` scope) — the app can never send, delete, or modify your email.
 - Tokens are stored in your local database only (H2 or your Postgres instance) — never sent anywhere else.
 - Company/role extraction is heuristic (regex + sender domain parsing), not perfect — that's why the review step exists before anything is imported.
+
+## Deploying Live (with Password Protection)
+
+The app has no built-in login by default in local dev (the H2/localhost setup trusts your own machine). Once you deploy it somewhere public, it's protected by a simple username/password gate — nobody else can open it even with the URL.
+
+### 1. Set your login credentials and CORS origin on the backend
+
+Whichever host you use (Railway, Render, etc.), set these environment variables:
+
+```bash
+APP_USERNAME=pick-a-username
+APP_PASSWORD=pick-a-strong-password
+APP_ALLOWED_ORIGINS=https://your-frontend.vercel.app
+GOOGLE_CLIENT_ID=your-client-id
+GOOGLE_CLIENT_SECRET=your-client-secret
+GOOGLE_REDIRECT_URI=https://your-backend-url/api/gmail/callback
+FRONTEND_URL=https://your-frontend.vercel.app
+```
+
+**Never leave `APP_USERNAME`/`APP_PASSWORD` at their defaults (`admin`/`changeme`) on a public deployment.**
+
+### 2. Point the frontend at your deployed backend
+
+In your Vercel project settings, add an environment variable:
+
+```
+VITE_API_URL=https://your-backend-url/api
+```
+
+### 3. Deploy
+
+- **Backend**: Railway → New Project → Deploy from GitHub → root directory `backend` → add a Postgres plugin → add the env vars above → it builds and gives you a live URL.
+- **Frontend**: Vercel → Import repo → root directory `frontend` → add `VITE_API_URL` → deploy.
+
+### 4. Update Google OAuth redirect URI
+
+In Google Cloud Console → Credentials → your OAuth client, add your production callback URL (`https://your-backend-url/api/gmail/callback`) alongside the localhost one — you can keep both for local + production use.
+
+### How the login works
+
+- The whole API (except the Gmail OAuth callback endpoint, which Google calls directly) requires HTTP Basic Auth.
+- The frontend shows a login screen first; once you sign in, it stores your credentials in the browser and attaches them to every request.
+- A wrong password gets rejected with a 401 and the login screen reappears.
+- This is intentionally simple (single shared account) since it's a personal tool for one person — not built for multiple users.
 
 ## Roadmap Ideas
 

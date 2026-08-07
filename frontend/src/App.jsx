@@ -1,12 +1,15 @@
 import { useEffect, useState, useCallback } from 'react'
 import { api } from './api'
+import { getCredentials } from './auth'
 import StatCards from './components/StatCards'
 import PipelineScope from './components/PipelineScope'
 import ApplicationTable from './components/ApplicationTable'
 import ApplicationForm from './components/ApplicationForm'
 import GmailPanel from './components/GmailPanel'
+import LoginGate from './components/LoginGate'
 
 export default function App() {
+  const [authed, setAuthed] = useState(!!getCredentials())
   const [applications, setApplications] = useState([])
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -20,15 +23,15 @@ export default function App() {
       setStats(statsData)
       setError(null)
     } catch (err) {
-      setError('Could not reach the backend at localhost:8080. Is the Spring Boot app running?')
+      setError('Could not reach the backend. Make sure it is running and reachable.')
     } finally {
       setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    refresh()
-  }, [refresh])
+    if (authed) refresh()
+  }, [authed, refresh])
 
   async function handleSave(payload) {
     if (payload.id) {
@@ -44,6 +47,10 @@ export default function App() {
     if (!confirm('Delete this application? This cannot be undone.')) return
     await api.remove(id)
     refresh()
+  }
+
+  if (!authed) {
+    return <LoginGate onSuccess={() => setAuthed(true)} />
   }
 
   return (

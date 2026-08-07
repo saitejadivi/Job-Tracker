@@ -1,8 +1,25 @@
 import axios from 'axios'
+import { getAuthHeader, clearCredentials } from './auth'
 
-const client = axios.create({
-  baseURL: 'http://localhost:8080/api',
+const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8080/api'
+
+const client = axios.create({ baseURL })
+
+client.interceptors.request.use((config) => {
+  Object.assign(config.headers, getAuthHeader())
+  return config
 })
+
+client.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401) {
+      clearCredentials()
+      window.location.reload()
+    }
+    return Promise.reject(error)
+  }
+)
 
 export const api = {
   list: () => client.get('/applications').then(r => r.data),
