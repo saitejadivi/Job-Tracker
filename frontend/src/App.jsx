@@ -61,7 +61,7 @@ export default function App() {
             Job Search Control
           </div>
           <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 32, margin: 0, fontWeight: 600 }}>
-            Application Tracker
+            Job Application Tracker
           </h1>
         </div>
         <button onClick={() => setFormState({})} style={addBtn}>+ New Application</button>
