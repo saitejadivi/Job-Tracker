@@ -61,7 +61,7 @@ public class GmailController {
             JobApplication app = new JobApplication();
             app.setCompany(blankToPlaceholder(d.getCompany(), "Unknown company"));
             app.setRole(blankToPlaceholder(d.getRole(), "Unknown role"));
-            app.setStatus(ApplicationStatus.APPLIED);
+            app.setStatus(parseStatus(d.getStatus()));
             app.setDateApplied(d.getDateApplied() != null ? LocalDate.parse(d.getDateApplied()) : LocalDate.now());
             app.setNotes("Auto-detected from Gmail: \"" + d.getSubject() + "\"");
             app.setImportedGmailMessageId(d.getGmailMessageId());
@@ -73,5 +73,14 @@ public class GmailController {
 
     private String blankToPlaceholder(String value, String placeholder) {
         return (value == null || value.isBlank()) ? placeholder : value;
+    }
+
+    private ApplicationStatus parseStatus(String status) {
+        if (status == null || status.isBlank()) return ApplicationStatus.APPLIED;
+        try {
+            return ApplicationStatus.valueOf(status.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return ApplicationStatus.APPLIED;
+        }
     }
 }

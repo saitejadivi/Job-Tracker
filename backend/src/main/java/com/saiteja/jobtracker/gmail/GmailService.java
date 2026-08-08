@@ -39,7 +39,33 @@ public class GmailService {
             Pattern.compile("interest in the (.+?) (?:position|role)\\b", Pattern.CASE_INSENSITIVE)
     );
 
-    // Broader patterns tried against the email body when the subject line doesn't give us a role.
+    // Phrases that indicate a rejection, checked against subject + body.
+    private static final List<Pattern> REJECTION_PATTERNS = List.of(
+            Pattern.compile("\\bunfortunately\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bwe (?:have )?decided (?:to move forward|not to proceed)\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bnot (?:be )?(?:moving|proceeding) forward\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bpursue other candidates\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bother candidates? whose\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bposition has been filled\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\brole has been filled\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bnot (?:been )?selected\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bwill not be moving\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bdecided to (?:go|proceed) with (?:another|other) candidates?\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bregret to inform\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bkeep your (?:resume|profile) on file\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bpursuing other applicants\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bnot a (?:match|fit) at this time\\b", Pattern.CASE_INSENSITIVE)
+    );
+
+    // Phrases suggesting the application moved to an interview stage.
+    private static final List<Pattern> INTERVIEW_PATTERNS = List.of(
+            Pattern.compile("\\bschedule (?:a|your) (?:call|interview)\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\binterview (?:invitation|request)\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bnext steps? in (?:the|our) (?:interview|hiring) process\\b", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\\bwe('| a)?d like to (?:speak|chat|talk) with you\\b", Pattern.CASE_INSENSITIVE)
+    );
+
+
     private static final List<Pattern> BODY_ROLE_PATTERNS = List.of(
             Pattern.compile("position of ([\\w][\\w\\s/&(),.-]{1,70}?)(?:[.,;\\n]|\\s+at\\b|\\s+with\\b)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("role of ([\\w][\\w\\s/&(),.-]{1,70}?)(?:[.,;\\n]|\\s+at\\b|\\s+with\\b)", Pattern.CASE_INSENSITIVE),
@@ -137,8 +163,13 @@ public class GmailService {
         String accessToken = freshAccessToken();
         Gmail gmail = gmailClient(accessToken);
 
-        String query = "newer_than:180d (subject:(application OR applying OR \"thank you for applying\" OR "
-                + "\"received your application\" OR \"application received\") OR from:(" + String.join(" OR ", ATS_DOMAINS) + "))";
+        String query = "newer_than:180d ("
+                + "subject:(application OR applying OR \"thank you for applying\" OR \"received your application\" "
+                + "OR \"application received\" OR \"your application\" OR \"application status\" OR \"regarding your application\") "
+                + "OR from:(" + String.join(" OR ", ATS_DOMAINS) + ") "
+                + "OR \"thank you for your interest\" OR \"we regret to inform\" OR \"other candidates\" "
+                + "OR \"decided to move forward with other\" OR \"position has been filled\""
+                + ")";
 
         List<Message> refs = new ArrayList<>();
         String pageToken = null;
@@ -184,24 +215,38 @@ public class GmailService {
                         .format(DateTimeFormatter.ISO_LOCAL_DATE)
                     : null;
 
-            String company = guessCompany(from, subject);
-            String role = guessRole(subject);
+            // Always read the full body now - subject lines alone miss too much,
+            // both for role/company accuracy and for detecting rejections.
+            String body = fetchBodyText(gmail, ref.getId());
 
-            if (role.isBlank() || looksLikeAddress(company)) {
-                String body = fetchBodyText(gmail, ref.getId());
-                if (role.isBlank()) {
-                    role = guessRoleFromBody(body);
-                }
-                if (looksLikeAddress(company)) {
-                    String bodyCompany = guessCompanyFromBody(body);
-                    if (!bodyCompany.isBlank()) company = bodyCompany;
-                }
+            String role = guessRole(subject);
+            if (role.isBlank()) role = guessRoleFromBody(body);
+
+            String company = guessCompany(from, subject);
+            if (looksLikeAddress(company) || company.isBlank()) {
+                String bodyCompany = guessCompanyFromBody(body);
+                if (!bodyCompany.isBlank()) company = bodyCompany;
             }
 
-            results.add(new DetectedApplication(ref.getId(), company, role, subject, from, dateApplied, snippet));
+            String status = classifyStatus(subject, body);
+
+            results.add(new DetectedApplication(ref.getId(), company, role, subject, from, dateApplied, snippet, status));
         }
 
         return results;
+    }
+
+    /** Looks for rejection or interview-stage language in the subject + body; defaults to APPLIED. */
+    private String classifyStatus(String subject, String body) {
+        String combined = ((subject == null ? "" : subject) + " " + (body == null ? "" : body));
+
+        for (Pattern p : REJECTION_PATTERNS) {
+            if (p.matcher(combined).find()) return "REJECTED";
+        }
+        for (Pattern p : INTERVIEW_PATTERNS) {
+            if (p.matcher(combined).find()) return "INTERVIEWING";
+        }
+        return "APPLIED";
     }
 
     private String header(Message message, String name) {

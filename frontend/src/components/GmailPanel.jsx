@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { STATUSES, STATUS_LABELS, STATUS_COLORS } from '../statuses'
 
 export default function GmailPanel({ onImported }) {
   const [status, setStatus] = useState({ connected: false, email: '' })
@@ -108,7 +109,7 @@ export default function GmailPanel({ onImported }) {
                     onChange={(e) => setSelected(prev => ({ ...prev, [d.gmailMessageId]: e.target.checked }))}
                     style={{ marginTop: 6 }}
                   />
-                  <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8 }}>
                     <input
                       value={d.company}
                       onChange={(e) => updateField(d.gmailMessageId, 'company', e.target.value)}
@@ -121,6 +122,15 @@ export default function GmailPanel({ onImported }) {
                       placeholder="Role"
                       style={smallInput}
                     />
+                    <select
+                      value={d.status || 'APPLIED'}
+                      onChange={(e) => updateField(d.gmailMessageId, 'status', e.target.value)}
+                      style={{ ...smallInput, color: statusColor(d.status) }}
+                    >
+                      {STATUSES.map(s => (
+                        <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+                      ))}
+                    </select>
                     <div style={{ gridColumn: '1 / -1', fontSize: 12, color: 'var(--text-muted)' }}>
                       {d.subject} · {d.dateApplied}
                     </div>
@@ -136,6 +146,10 @@ export default function GmailPanel({ onImported }) {
       )}
     </div>
   )
+}
+
+function statusColor(status) {
+  return STATUS_COLORS[status] || 'var(--text)'
 }
 
 const panelStyle = {

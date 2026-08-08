@@ -8,11 +8,12 @@ public class DetectedApplication {
     private String from;
     private String dateApplied; // ISO yyyy-MM-dd
     private String snippet;
+    private String status; // APPLIED, REJECTED, or INTERVIEWING - a best guess, editable before import
 
     public DetectedApplication() {}
 
     public DetectedApplication(String gmailMessageId, String company, String role, String subject,
-                                String from, String dateApplied, String snippet) {
+                                String from, String dateApplied, String snippet, String status) {
         this.gmailMessageId = gmailMessageId;
         this.company = company;
         this.role = role;
@@ -20,6 +21,7 @@ public class DetectedApplication {
         this.from = from;
         this.dateApplied = dateApplied;
         this.snippet = snippet;
+        this.status = status;
     }
 
     public String getGmailMessageId() { return gmailMessageId; }
@@ -42,4 +44,7 @@ public class DetectedApplication {
 
     public String getSnippet() { return snippet; }
     public void setSnippet(String snippet) { this.snippet = snippet; }
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
 }

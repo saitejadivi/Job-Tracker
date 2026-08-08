@@ -10,14 +10,14 @@ Built as a personal project to explore the stack end-to-end (REST API design, JP
 - Status pipeline: Applied → Interviewing → Offer / Rejected / Ghosted / Withdrawn
 - Dashboard with total applications, interview rate, and offer rate
 - Filterable table view
-- Zero-setup local dev: backend runs on an in-memory H2 database by default; optional Postgres via Docker Compose for persistence
+- Data persists in Postgres by default (via Docker locally, via Railway's Postgres plugin in production) — nothing resets on restart
 
 ## Tech Stack
 
 | Layer     | Tech |
 |-----------|------|
-| Backend   | Java 17, Spring Boot 3, Spring Data JPA, Bean Validation |
-| Database  | H2 (default, in-memory) or PostgreSQL (optional, via Docker) |
+| Backend   | Java 17, Spring Boot 3, Spring Data JPA, Bean Validation, Spring Security |
+| Database  | PostgreSQL (Docker locally, Railway-managed in production) |
 | Frontend  | React 18, Vite, Axios |
 
 ## Project Structure
@@ -37,7 +37,7 @@ job-tracker/
 │       ├── components/      # UI components
 │       ├── api.js           # API client
 │       └── App.jsx
-├── docker-compose.yml   # Optional Postgres for persistence
+├── docker-compose.yml   # Local Postgres (required for local dev)
 └── README.md
 ```
 
@@ -46,29 +46,30 @@ job-tracker/
 ### Prerequisites
 
 - Java 17+
-- Maven (or use the included wrapper, if you add one via `mvn -N io.takari:maven:wrapper`)
+- Maven
 - Node.js 18+
+- Docker Desktop (for local Postgres — the app won't start without a database to connect to)
 
-### 1. Run the backend
+### 1. Start Postgres
 
-The app now requires a login (username `admin`, password `changeme` by default for local dev — override with `APP_USERNAME`/`APP_PASSWORD` env vars if you want, but it's not necessary just to run locally).
+```bash
+docker compose up -d
+```
+
+This starts a Postgres container matching the credentials the backend expects by default — nothing else to configure for local dev.
+
+### 2. Run the backend
+
+The app requires a login (username `admin`, password `changeme` by default for local dev — override with `APP_USERNAME`/`APP_PASSWORD` env vars if you want, but not necessary just to run locally).
 
 ```bash
 cd backend
 mvn spring-boot:run
 ```
 
-The API starts on `http://localhost:8080`. It uses an in-memory H2 database by default, so there's nothing else to configure — data resets each time you restart the app.
+The API starts on `http://localhost:8080` and connects to the Postgres container automatically. Data now survives backend restarts — stop and restart `mvn spring-boot:run` as many times as you like and your applications will still be there, as long as the Postgres container (`docker compose up -d`) is still running.
 
-To persist data across restarts, spin up Postgres and run with the `postgres` profile instead:
-
-```bash
-docker compose up -d
-cd backend
-mvn spring-boot:run -Dspring-boot.run.profiles=postgres
-```
-
-### 2. Run the frontend
+### 3. Run the frontend
 
 ```bash
 cd frontend
@@ -91,7 +92,9 @@ The app opens at `http://localhost:5173` and talks to the API at `localhost:8080
 
 ## Gmail Auto-Detection
 
-The tracker can scan your Gmail inbox for job application confirmation emails (ATS platforms like Greenhouse, Lever, Workday, iCIMS, etc., plus generic "thank you for applying" emails) and let you review and import them — nothing is added without your approval.
+The tracker can scan your Gmail inbox for job application confirmation emails **and rejection emails** (ATS platforms like Greenhouse, Lever, Workday, iCIMS, etc., plus generic "thank you for applying"/"unfortunately"/"other candidates" phrasing) and let you review and import them — nothing is added without your approval.
+
+Every candidate email's full body is read (not just the subject line) to extract company, role, and status as accurately as possible — the review screen lets you fix anything it gets wrong, including overriding the detected status before import.
 
 ### 1. Create a Google Cloud project and OAuth credentials
 
@@ -130,12 +133,12 @@ Then run the backend as usual (`mvn spring-boot:run`) in the *same terminal sess
 ### Notes
 
 - Access is **read-only** (`gmail.readonly` scope) — the app can never send, delete, or modify your email.
-- Tokens are stored in your local database only (H2 or your Postgres instance) — never sent anywhere else.
+- Tokens are stored in your local Postgres database only — never sent anywhere else.
 - Company/role extraction is heuristic (regex + sender domain parsing), not perfect — that's why the review step exists before anything is imported.
 
 ## Deploying Live (with Password Protection)
 
-The app has no built-in login by default in local dev (the H2/localhost setup trusts your own machine). Once you deploy it somewhere public, it's protected by a simple username/password gate — nobody else can open it even with the URL.
+The app requires a login everywhere, including local dev (defaults to `admin`/`changeme` locally — see above). Once you deploy it somewhere public, set real credentials via env vars so nobody else can open it even with the URL.
 
 ### 1. Set your login credentials and CORS origin on the backend
 
