@@ -96,6 +96,16 @@ The tracker can scan your Gmail inbox for job application confirmation emails **
 
 Every candidate email's full body is read (not just the subject line) to extract company, role, and status as accurately as possible — the review screen lets you fix anything it gets wrong, including overriding the detected status before import.
 
+### AI-powered reading (optional, recommended)
+
+By default, extraction uses regex pattern-matching, which works reasonably well but struggles with unusual phrasing (e.g. mistaking an office address for a company name). Set an Anthropic API key and the scan uses **Claude to actually read each email** instead — far more accurate, especially for company names buried in ATS-platform emails and for distinguishing genuine rejections from other content.
+
+1. Get a key from [console.anthropic.com](https://console.anthropic.com) (Settings → API Keys)
+2. Set it as an environment variable: `ANTHROPIC_API_KEY=your-key-here`
+3. Restart the backend — no other config needed. If the key isn't set, the app automatically falls back to the regex heuristics, so this is entirely optional.
+
+**Cost:** each email costs a fraction of a cent (using Claude Haiku, a small fast model well-suited to this kind of extraction). A first scan of a few hundred emails might cost a few cents total; incremental scans after that only process new, not-yet-imported emails, so they're much cheaper.
+
 ### 1. Create a Google Cloud project and OAuth credentials
 
 1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a new project (or use an existing one).

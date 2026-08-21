@@ -79,12 +79,15 @@ public class GmailService {
     private final GoogleOAuthProperties props;
     private final GoogleAccountRepository accountRepository;
     private final com.saiteja.jobtracker.repository.JobApplicationRepository applicationRepository;
+    private final ClaudeExtractionService claudeExtractionService;
 
     public GmailService(GoogleOAuthProperties props, GoogleAccountRepository accountRepository,
-                         com.saiteja.jobtracker.repository.JobApplicationRepository applicationRepository) {
+                         com.saiteja.jobtracker.repository.JobApplicationRepository applicationRepository,
+                         ClaudeExtractionService claudeExtractionService) {
         this.props = props;
         this.accountRepository = accountRepository;
         this.applicationRepository = applicationRepository;
+        this.claudeExtractionService = claudeExtractionService;
     }
 
     private HttpTransport transport() throws GeneralSecurityException, IOException {
@@ -196,44 +199,89 @@ public class GmailService {
                 .map(com.saiteja.jobtracker.model.JobApplication::getImportedGmailMessageId)
                 .collect(java.util.stream.Collectors.toSet());
 
-        List<DetectedApplication> results = new ArrayList<>();
+        List<Message> toProcess = refs.stream()
+                .filter(r -> !alreadyImported.contains(r.getId()))
+                .toList();
 
-        for (Message ref : refs) {
-            if (alreadyImported.contains(ref.getId())) continue;
+        if (toProcess.isEmpty()) return new ArrayList<>();
 
-            Message full = gmail.users().messages().get("me", ref.getId())
-                    .setFormat("metadata")
-                    .setMetadataHeaders(List.of("Subject", "From"))
-                    .execute();
-
-            String subject = header(full, "Subject");
-            String from = header(full, "From");
-            String snippet = full.getSnippet();
-            String dateApplied = full.getInternalDate() != null
-                    ? Instant.ofEpochMilli(full.getInternalDate())
-                        .atZone(ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ISO_LOCAL_DATE)
-                    : null;
-
-            // Always read the full body now - subject lines alone miss too much,
-            // both for role/company accuracy and for detecting rejections.
-            String body = fetchBodyText(gmail, ref.getId());
-
-            String role = guessRole(subject);
-            if (role.isBlank()) role = guessRoleFromBody(body);
-
-            String company = guessCompany(from, subject);
-            if (looksLikeAddress(company) || company.isBlank()) {
-                String bodyCompany = guessCompanyFromBody(body);
-                if (!bodyCompany.isBlank()) company = bodyCompany;
+        // Process concurrently - each message needs a body fetch and (if configured) an AI call,
+        // both of which are network round trips slow enough that doing 100+ of them serially
+        // would make a scan take minutes. A small bounded pool keeps this fast without hammering
+        // the Gmail or Claude APIs too hard at once.
+        java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            List<java.util.concurrent.Future<DetectedApplication>> futures = new ArrayList<>();
+            for (Message ref : toProcess) {
+                futures.add(executor.submit(() -> processMessage(gmail, ref)));
             }
 
-            String status = classifyStatus(subject, body);
+            List<DetectedApplication> results = new ArrayList<>();
+            for (java.util.concurrent.Future<DetectedApplication> f : futures) {
+                try {
+                    DetectedApplication d = f.get();
+                    if (d != null) results.add(d);
+                } catch (Exception e) {
+                    // skip messages that failed to process rather than failing the whole scan
+                }
+            }
+            return results;
+        } finally {
+            executor.shutdown();
+        }
+    }
 
-            results.add(new DetectedApplication(ref.getId(), company, role, subject, from, dateApplied, snippet, status));
+    private DetectedApplication processMessage(Gmail gmail, Message ref) throws IOException {
+        Message full = gmail.users().messages().get("me", ref.getId())
+                .setFormat("metadata")
+                .setMetadataHeaders(List.of("Subject", "From"))
+                .execute();
+
+        String subject = header(full, "Subject");
+        String from = header(full, "From");
+        String snippet = full.getSnippet();
+        String dateApplied = full.getInternalDate() != null
+                ? Instant.ofEpochMilli(full.getInternalDate())
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ISO_LOCAL_DATE)
+                : null;
+
+        // Always read the full body now - subject lines alone miss too much,
+        // both for role/company accuracy and for detecting rejections.
+        String body = fetchBodyText(gmail, ref.getId());
+
+        String company = "";
+        String role = "";
+        String status = "";
+
+        if (claudeExtractionService.isConfigured()) {
+            ClaudeExtractionService.ExtractionResult ai = claudeExtractionService.extract(subject, from, body);
+            if (ai != null) {
+                company = ai.company() == null ? "" : ai.company();
+                role = ai.role() == null ? "" : ai.role();
+                status = ai.status() == null ? "" : ai.status();
+            }
         }
 
-        return results;
+        // Fall back to regex heuristics for anything the AI didn't fill in
+        // (AI not configured, call failed, or it left a field blank).
+        if (role.isBlank()) {
+            role = guessRole(subject);
+            if (role.isBlank()) role = guessRoleFromBody(body);
+        }
+        if (company.isBlank() || looksLikeAddress(company)) {
+            String fallbackCompany = guessCompany(from, subject);
+            if (looksLikeAddress(fallbackCompany) || fallbackCompany.isBlank()) {
+                String bodyCompany = guessCompanyFromBody(body);
+                if (!bodyCompany.isBlank()) fallbackCompany = bodyCompany;
+            }
+            if (!fallbackCompany.isBlank()) company = fallbackCompany;
+        }
+        if (status.isBlank()) {
+            status = classifyStatus(subject, body);
+        }
+
+        return new DetectedApplication(ref.getId(), company, role, subject, from, dateApplied, snippet, status);
     }
 
     /** Looks for rejection or interview-stage language in the subject + body; defaults to APPLIED. */
